@@ -1,0 +1,31 @@
+name: Build dGUI
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  check-and-test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Install Odin
+        run: |
+          dir="$RUNNER_TEMP/toolchain/odin"
+          mkdir -p "$dir"
+          curl -fsSL --retry 3 -o "$dir.tar.gz" https://github.com/odin-lang/Odin/releases/download/dev-2026-09/odin-linux-amd64-dev-2026-09.tar.gz
+          echo "167c3e1d7056419dad2e04bb3bd98715b7ff286d4c125f3c5a5ee337c6254283  $dir.tar.gz" | sha256sum -c -
+          tar -xzf "$dir.tar.gz" -C "$dir" --strip-components=1
+          echo "$dir" >> "$GITHUB_PATH"
+
+      - name: Check (Windows + Linux)
+        run: ./build.sh check
+
+      - name: Test
+        run: ./build.sh test

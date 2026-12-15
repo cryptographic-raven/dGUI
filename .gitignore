@@ -1,0 +1,11 @@
+bin/
+dist/
+*.exe
+*.dll
+*.lib
+*.pdb
+*.obj
+*.o
+*.so
+ols.json
+.tokenade/
