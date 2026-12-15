@@ -1,6 +1,6 @@
 package darkwings_dgui
 
-// Slate-like UI library, STANDALONE: imports nothing from the DarkWings engine.
+// Slate-like UI library, STANDALONE: imports nothing from the Darkwings engine.
 // - All memory is provided by the host (a single block), no internal allocation.
 // - Widget tree flattened into SoA arrays (parent / first_child / next_sibling).
 // - Hybrid model: the host re-declares the tree every frame (immediate-style
