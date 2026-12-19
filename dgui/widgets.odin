@@ -59,25 +59,28 @@ Ui_Theme :: struct {
 	icon_error:         Ui_Icon, // graph node error badge (0 = a plain dot)
 }
 
-// Neutral dark theme with layered grays, rounded corners and soft shadows
-// under floating surfaces (the editor overrides it with its own palette).
+// Warm graphite theme: near-neutral grays with a slight warm cast, layered by
+// depth (tab bar < panel < header < button), one copper accent, rounded
+// corners and soft shadows under floating surfaces. Contrast (WCAG 2.1):
+// text >= 10:1 and dim text >= 4.5:1 on panels, bright text on the accent
+// 4.7:1. The editor overrides fonts and icons, not these colors.
 UI_THEME_DEFAULT :: Ui_Theme{
 	font = 0, font_bold = 0, row_height = 22, radius = 4, label_width = 92, indent = 14,
-	text = {192, 192, 192, 255}, text_dim = {128, 128, 128, 255}, text_bright = {255, 255, 255, 255},
-	field = {15, 15, 15, 255}, field_hover = {20, 20, 20, 255}, field_active = {10, 10, 10, 255},
-	button = {56, 56, 56, 255}, button_hover = {80, 80, 80, 255}, button_active = {38, 38, 38, 255},
-	accent = {0, 112, 224, 255}, accent_hover = {14, 134, 255, 255},
-	selection = {18, 84, 150, 255}, hover = {52, 52, 52, 255},
-	header = {47, 47, 47, 255}, header_hover = {56, 56, 56, 255},
-	separator = {15, 15, 15, 255},
-	popup = {38, 38, 38, 255}, popup_border = {62, 62, 62, 255},
-	panel = {36, 36, 36, 255}, tab_bar = {21, 21, 21, 255},
-	text_selection = {0, 112, 224, 110},
-	row_stripe = {0, 0, 0, 64},
+	text = {210, 204, 198, 255}, text_dim = {152, 145, 139, 255}, text_bright = {247, 243, 239, 255},
+	field = {18, 17, 16, 255}, field_hover = {25, 24, 23, 255}, field_active = {13, 12, 12, 255},
+	button = {54, 51, 49, 255}, button_hover = {69, 65, 62, 255}, button_active = {42, 40, 38, 255},
+	accent = {182, 76, 24, 255}, accent_hover = {198, 88, 32, 255},
+	selection = {107, 58, 34, 255}, hover = {50, 47, 45, 255},
+	header = {45, 43, 41, 255}, header_hover = {54, 51, 49, 255},
+	separator = {18, 17, 16, 255},
+	popup = {42, 40, 38, 255}, popup_border = {64, 60, 57, 255},
+	panel = {35, 33, 32, 255}, tab_bar = {22, 21, 20, 255},
+	text_selection = {182, 76, 24, 120},
+	row_stripe = {0, 0, 0, 48},
 	backdrop = {0, 0, 0, 150},
-	axis = {{196, 72, 64, 255}, {104, 170, 60, 255}, {66, 120, 214, 255}, {150, 150, 160, 255}},
-	error = {232, 72, 72, 255},
-	shadow = {0, 0, 0, 150}, shadow_blur = 12, shadow_offset = 4,
+	axis = {{217, 83, 74, 255}, {125, 178, 74, 255}, {74, 134, 217, 255}, {150, 145, 140, 255}},
+	error = {229, 72, 77, 255},
+	shadow = {0, 0, 0, 160}, shadow_blur = 12, shadow_offset = 4,
 }
 
 // =============================================================================
