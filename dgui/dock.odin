@@ -527,13 +527,13 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 		ui_dock_declare_node(ui_context, dock, dock.node_child[node][0], root, ratio)
 
 		horizontal := axis == .Horizontal
-		// A gutter between panels (the window background shows through), lit
-		// in the accent color while hovered or dragged.
+		// A gutter between panels in the tab bar color, a shade lighter while
+		// hovered or dragged (the accent stays for selection).
 		splitter := ui_leaf(ui_context, {key = "dock_splitter", flags = {.Clickable, .Hit_Expand},
-							size_mode = {.Fixed, .Fill} if horizontal else {.Fill, .Fixed}, size = {UI_DOCK_GUTTER, UI_DOCK_GUTTER}, radius = UI_DOCK_GUTTER * 0.5})
+							size_mode = {.Fixed, .Fill} if horizontal else {.Fill, .Fixed}, size = {UI_DOCK_GUTTER, UI_DOCK_GUTTER}})
 
 		interaction := ui_interaction(ui_context, splitter)
-		ui_context.color[splitter] = theme.accent if .Held in interaction || .Hovered in interaction else {}
+		ui_context.color[splitter] = theme.button_hover if .Held in interaction || .Hovered in interaction else theme.tab_bar
 
 		if .Hovered in interaction || .Held in interaction do ui_set_cursor(ui_context, .Resize_H if horizontal else .Resize_V)
 
@@ -558,7 +558,7 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 
 		floating := root > 0
 		bar := ui_begin_node(ui_context, {key = "dock_bar", axis = .Horizontal, size_mode = {.Fill, .Fixed}, size = {0, UI_DOCK_TAB_HEIGHT},
-								   color = theme.tab_bar, radius = theme.radius, flags = {.Clickable} if floating else {}})
+								   color = theme.tab_bar, flags = {.Clickable} if floating else {}})
 		dock.node_bar_rect[node] = ui_prev_rect(ui_context, bar)
 
 		if floating && !dock.maximized[root] && .Pressed in ui_interaction(ui_context, bar) do dock.press_root = root
@@ -623,8 +623,7 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 		}
 		ui_end_node(ui_context) // bar
 
-		content := ui_leaf(ui_context, {key = "dock_content", axis = .Vertical, size_mode = {.Fill, .Fill}, color = theme.panel, radius = theme.radius,
-										flags = {.Clip_Children}})
+		content := ui_leaf(ui_context, {key = "dock_content", axis = .Vertical, size_mode = {.Fill, .Fill}, color = theme.panel, flags = {.Clip_Children}})
 		if active != UI_DOCK_NONE do dock.window_content[active] = content
 
 		ui_end_node(ui_context) // leaf
@@ -1013,7 +1012,7 @@ ui_dock_raise :: proc "contextless" (dock: ^Ui_Dock, root: i16) {
 UI_DOCK_FLOAT_CASCADE :: 36
 
 // Space between docked panels (and the splitter's grab width).
-UI_DOCK_GUTTER :: 4
+UI_DOCK_GUTTER :: 3
 
 @(private = "file")
 ui_dock_float_rect :: proc "contextless" (dock: ^Ui_Dock) -> Ui_Rect {
