@@ -929,11 +929,11 @@ ui_begin_scroll :: proc "contextless" (ui_context: ^Ui_Context, key: string, sti
 // precedes (`sign` = -1) along the parent's axis. `parent_axis` is the axis
 // of the container holding the panels.
 ui_splitter :: proc "contextless" (ui_context: ^Ui_Context, key: string, size: ^f32, parent_axis: Ui_Axis, sign: f32 = 1,
-                                   min_size: f32 = 80, max_size: f32 = 2000) -> (changed: bool) {
+                                   min_size: f32 = 80, max_size: f32 = 2000, thickness: f32 = 1) -> (changed: bool) {
 	theme := &ui_context.theme
 	horizontal := parent_axis == .Horizontal
 	node := ui_leaf(ui_context, {key = key, flags = {.Clickable, .Hit_Expand},
-	                   size_mode = {.Fixed, .Fill} if horizontal else {.Fill, .Fixed}, size = {1, 1}})
+	                   size_mode = {.Fixed, .Fill} if horizontal else {.Fill, .Fixed}, size = {thickness, thickness}})
 
 	interaction := ui_interaction(ui_context, node)
 	ui_context.color[node] = theme.accent if .Held in interaction || .Hovered in interaction else theme.separator

@@ -223,6 +223,52 @@ ui_dock_shows_the_active_tab_in_each_leaf :: proc(t: ^testing.T) {
 }
 
 @(test)
+ui_dock_floating_controls :: proc(t: ^testing.T) {
+	fixture := dock_fixture()
+	defer dock_fixture_free(fixture)
+	dock := &fixture.dock
+	dock.close_icon, dock.maximize_icon, dock.restore_icon = 1, 2, 3
+	dock_frame(fixture, {})
+	dock_frame(fixture, {})
+	p := center(dock.window_tab_rect[1])
+	dock_frame(fixture, p)
+	dock_frame(fixture, p, true)
+	for k in 1 ..= 10 do dock_frame(fixture, p + {f32(k) * 20, f32(k) * 25}, true)
+	r := dock.drag_root
+	if !testing.expect(t, r > 0) do return
+	dock_frame(fixture, p + {200, 250})
+	dock_frame(fixture, {})
+	ctx := fixture.ctx
+	original := ctx.rect[dock.root_ui[r]]
+	dock.root_rect[r] = {-90, 100, 1200, 900}
+	dock_frame(fixture, {})
+	testing.expect_value(t, ctx.rect[dock.root_ui[r]], SCREEN)
+	dock.root_rect[r] = original
+	dock_frame(fixture, {})
+	// A module missing from this project must not leave a blank floating window.
+	dock.window_seen[1] = 0
+	dock_frame(fixture, {})
+	testing.expect_value(t, dock.root_ui[r], ui.UI_NODE_NONE)
+	dock_frame(fixture, {})
+	testing.expect(t, fixture.content[1] != ui.UI_NODE_NONE)
+	offsets := [3]f32{1.5, 1.5, 0.5}
+	for offset, i in offsets {
+		rect := ctx.rect[dock.root_ui[r]]
+		button := [2]f32{rect.x + rect.w - 1 - offset * ctx.theme.row_height, rect.y + 12}
+		dock_frame(fixture, button)
+		dock_frame(fixture, button, true)
+		dock_frame(fixture, button)
+		dock_frame(fixture, {})
+		if i == 0 do testing.expect_value(t, ctx.rect[dock.root_ui[r]], SCREEN)
+		if i == 1 do testing.expect_value(t, ctx.rect[dock.root_ui[r]], original)
+	}
+	testing.expect(t, !ui.ui_dock_window_open(dock, "b"))
+	ui.ui_dock_show_window(dock, "b")
+	dock_frame(fixture, {})
+	testing.expect(t, fixture.content[1] != ui.UI_NODE_NONE)
+}
+
+@(test)
 ui_dock_tears_off_and_docks_back :: proc(t: ^testing.T) {
 	fixture := dock_fixture()
 	defer dock_fixture_free(fixture)

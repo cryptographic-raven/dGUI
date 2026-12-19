@@ -362,6 +362,12 @@ test_graph_right_click_menu :: proc(t: ^testing.T) {
 	defer delete(pan)
 	testing.expect_value(t, len(pan), 0)
 	testing.expect_value(t, graph_ui.view.pan, [2]f32{150, 50})
+
+	// Right-click on pin 2 (graph (160, 34), screen (10, -16) -> pan back to 0 first).
+	graph_ui.view.pan = {0, 0}
+	pin_click := graph_drag(graph_ui, {160, 34}, {160, 34}, .Right)
+	defer delete(pin_click)
+	testing.expect(t, len(pin_click) == 1 && pin_click[0].kind == .Pin_Menu && pin_click[0].a == 2, "right-click on pin emits Pin_Menu")
 }
 
 // =============================================================================
@@ -418,20 +424,27 @@ test_graph_hides_pin_labels_zoomed_out :: proc(t: ^testing.T) {
 	pixels := make([]u8, 512 * 512)
 	defer delete(pixels)
 
-	fonts := [?]ui.Ui_Font_Desc{{ttf = GRAPH_TTF, size = 10}, {ttf = GRAPH_TTF, size = 13}}
+	fonts := [?]ui.Ui_Font_Desc{{ttf = GRAPH_TTF, size = 8}, {ttf = GRAPH_TTF, size = 10}, {ttf = GRAPH_TTF, size = 13}}
 	testing.expect(t, ui.ui_font_atlas_build(atlas, pixels, 512, 512, fonts[:]))
 
 	graph_ui := graph_ui_make(atlas = atlas)
 	defer graph_ui_free(graph_ui)
 
-	font_ids := [?]ui.Ui_Font{0, 1}
-	sizes := [?]f32{10, 13}
+	font_ids := [?]ui.Ui_Font{0, 1, 2}
+	sizes := [?]f32{8, 10, 13}
 	graph_ui.style.fonts, graph_ui.style.font_sizes = font_ids[:], sizes[:]
 	graph_frame(graph_ui, {mouse_pos = {-100, -100}})
 	testing.expect_value(t, graph_count(graph_ui, .Glyph, .Rect), len("Source") + len("Sink") + len("InValueOutIn"))
-	graph_ui.view.zoom = 0.4
+
+	// Intermediate zoom: pin labels hidden, node titles still fit and draw.
+	graph_ui.view.zoom = 0.52
 	graph_frame(graph_ui, {mouse_pos = {-100, -100}})
 	testing.expect_value(t, graph_count(graph_ui, .Glyph, .Rect), len("Source") + len("Sink"))
+
+	// Far zoom-out: node titles also hide so they never overflow shrunken headers.
+	graph_ui.view.zoom = 0.35
+	graph_frame(graph_ui, {mouse_pos = {-100, -100}})
+	testing.expect_value(t, graph_count(graph_ui, .Glyph, .Rect), 0)
 }
 
 // A faulty node: its badge (header's right end, (140, 4) 16 x 16 at zoom 1)

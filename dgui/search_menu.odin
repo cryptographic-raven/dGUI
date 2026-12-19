@@ -115,6 +115,29 @@ ui_search_menu_match :: proc "contextless" (menu: ^Ui_Search_Menu, text: string)
 	return false
 }
 
+// Call once before the first matching item. Search bypasses closed groups
+// without changing their state or adding headers to keyboard navigation.
+ui_search_menu_group :: proc "contextless" (ctx: ^Ui_Context, menu: ^Ui_Search_Menu, key: u64, title: string,
+                                           expanded: ^bool, right, down: Ui_Icon, color: Ui_Color) -> bool {
+	if menu.filter_len > 0 {
+		ui_search_menu_header(ctx, title)
+		return true
+	}
+	index := menu.listed
+	if menu.highlight == index {
+		keys := ctx.interaction.input.keys_pressed
+		if .Right in keys do expanded^ = true
+		if .Left in keys do expanded^ = false
+	}
+	if ui_search_menu_row(ctx, menu, key, title, "", down if expanded^ else right, color) {
+		expanded^ = !expanded^
+		menu.highlight = index
+		menu.submitted = false
+		menu.start = true
+	}
+	return expanded^
+}
+
 // Section title above the rows that follow (not a row: never highlighted).
 ui_search_menu_header :: proc "contextless" (ui_context: ^Ui_Context, text: string) {
 	theme := &ui_context.theme

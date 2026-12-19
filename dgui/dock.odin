@@ -94,6 +94,11 @@ Ui_Dock_Drag :: enum u8 {
 
 Ui_Dock :: struct {
 	using layout:    Ui_Dock_Layout,
+	// Optional host icons. Maximizing changes only the displayed rectangle,
+	// leaving the saved size and position available for Restore.
+	close_icon, maximize_icon, restore_icon: Ui_Icon,
+	maximized: [UI_DOCK_ROOTS_MAX]bool,
+	close_window: i16,
 	// Frame state (rebuilt by the declaration, never saved).
 	frame:           u32,
 	frames_declared: u32, // ui_dock_space calls since init / load (saturates at 2): grace frame of unseen windows
@@ -196,6 +201,15 @@ ui_dock_window_known :: proc "contextless" (dock: ^Ui_Dock, key: string) -> bool
 	return ui_dock_find_window(dock, ui_dock_window_id(key)) != UI_DOCK_NONE
 }
 
+ui_dock_window_index :: proc "contextless" (dock: ^Ui_Dock, key: string) -> i16 {
+	return ui_dock_find_window(dock, ui_dock_window_id(key))
+}
+
+ui_dock_hide_window :: proc "contextless" (dock: ^Ui_Dock, key: string) {
+	window := ui_dock_find_window(dock, ui_dock_window_id(key))
+	if window != UI_DOCK_NONE do ui_dock_set_window_open(dock, int(window), false)
+}
+
 // Registered and open: a tab of a leaf (shown or not) or a floating window.
 ui_dock_window_open :: proc "contextless" (dock: ^Ui_Dock, key: string) -> bool {
 	window := ui_dock_find_window(dock, ui_dock_window_id(key))
@@ -272,12 +286,18 @@ ui_dock_space :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_Dock) ->
 
 	theme := &ui_context.theme
 
+	// Keep absent modules in the saved layout without covering the workspace.
+	visible: [UI_DOCK_ROOTS_MAX]bool
+	for i in 0 ..< i16(dock.window_count) {
+		if dock.window_node[i] == UI_DOCK_NONE || !ui_dock_window_alive(dock, i) do continue
+		if root := ui_dock_root_of(dock, dock.window_node[i]); root > 0 do visible[root] = true
+	}
 	for root in 1 ..< i16(UI_DOCK_ROOTS_MAX) {
-		if dock.root_node[root] == UI_DOCK_NONE do continue
+		if !visible[root] do continue
 
-		ui_dock_clamp_float(dock, root)
+		if !dock.maximized[root] do ui_dock_clamp_float(dock, root)
 
-		rect := dock.root_rect[root]
+		rect := ui_dock_display_rect(dock, root)
 		window := ui_begin_node(ui_context, {
 			key = "dock_window", key_index = u64(root), flags = {.Window, .Clip_Children}, z = dock.root_z[root],
 			offset = {rect.x, rect.y}, size_mode = {.Fixed, .Fixed}, size = {rect.w, rect.h},
@@ -285,7 +305,7 @@ ui_dock_space :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_Dock) ->
 		})
 		dock.root_ui[root] = window
 		ui_dock_declare_node(ui_context, dock, dock.root_node[root], root, 1)
-		ui_dock_resize_grips(ui_context, dock, root)
+		if !dock.maximized[root] do ui_dock_resize_grips(ui_context, dock, root)
 		ui_end_node(ui_context)
 	}
 
@@ -335,6 +355,12 @@ ui_dock_window_end :: #force_inline proc "contextless" (ui_context: ^Ui_Context)
 ui_dock_end :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_Dock) {
 	interaction_state := &ui_context.interaction
 	mouse := interaction_state.input.mouse_pos
+	// Removing a leaf can collapse its parent. Wait until declaration ends.
+	if dock.close_window != UI_DOCK_NONE {
+		ui_dock_set_window_open(dock, int(dock.close_window), false)
+		dock.drag, dock.target = .None, .None
+		return
+	}
 
 	if .Left in interaction_state.pressed {
 		for root in 1 ..< i16(UI_DOCK_ROOTS_MAX) {
@@ -386,6 +412,7 @@ ui_dock_end :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_Dock) {
 
 		// The only tab of a floating window moves the whole window.
 		if root > 0 && dock.node_parent[leaf] == UI_DOCK_NONE && count == 1 {
+			if dock.maximized[root] do break
 			dock.drag, dock.drag_root = .Root, root
 			dock.drag_grab = mouse - {dock.root_rect[root].x, dock.root_rect[root].y}
 			break
@@ -464,6 +491,7 @@ ui_dock_load :: proc "contextless" (dock: ^Ui_Dock, data: []u8) -> bool {
 	if !ui_dock_layout_valid(&layout) do return false
 
 	dock.layout = layout
+	dock.maximized = {}
 	dock.window_seen = {}
 	dock.frames_declared = 0
 	dock.drag, dock.target = .None, .None
@@ -481,6 +509,7 @@ ui_dock_reset_frame :: proc "contextless" (dock: ^Ui_Dock) {
 	for &node in dock.window_content do node = UI_NODE_NONE
 	for &node in dock.root_ui do node = UI_NODE_NONE
 	dock.press_window, dock.press_root = UI_DOCK_NONE, UI_DOCK_NONE
+	dock.close_window = UI_DOCK_NONE
 }
 
 @(private = "file")
@@ -530,7 +559,7 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 		                           color = theme.tab_bar, flags = {.Clickable} if floating else {}})
 		dock.node_bar_rect[node] = ui_prev_rect(ui_context, bar)
 
-		if floating && .Pressed in ui_interaction(ui_context, bar) do dock.press_root = root
+		if floating && !dock.maximized[root] && .Pressed in ui_interaction(ui_context, bar) do dock.press_root = root
 
 		tabs: [UI_DOCK_WINDOWS_MAX]i16
 		count := ui_dock_tabs(dock, node, &tabs)
@@ -548,6 +577,10 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 			dock.node_active[node] = active
 		}
 
+		controls := active != UI_DOCK_NONE && dock.close_icon != 0
+		if controls {
+			ui_begin_node(ui_context, {axis = .Horizontal, size_mode = {.Fill, .Fill}, flags = {.Clip_Children}})
+		}
 		for window in tabs[:count] {
 			if !ui_dock_window_alive(dock, window) do continue
 
@@ -574,6 +607,18 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 			ui_end_node(ui_context)
 		}
 
+		if controls {
+			ui_end_node(ui_context)
+			if floating && dock.maximize_icon != 0 {
+				full := dock.maximized[root]
+				if ui_button(ui_context, "dock_maximize", "", icon = dock.restore_icon if full else dock.maximize_icon,
+				             tooltip = "Restore" if full else "Maximize") {
+					dock.maximized[root] = !full
+					ui_dock_raise(dock, root)
+				}
+			}
+			if ui_button(ui_context, "dock_close", "", icon = dock.close_icon, tooltip = "Close active panel") do dock.close_window = active
+		}
 		ui_end_node(ui_context) // bar
 
 		content := ui_leaf(ui_context, {key = "dock_content", axis = .Vertical, size_mode = {.Fill, .Fill}, color = theme.panel, flags = {.Clip_Children}})
@@ -581,6 +626,12 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 
 		ui_end_node(ui_context) // leaf
 	}
+}
+
+@(private = "file")
+ui_dock_display_rect :: proc "contextless" (dock: ^Ui_Dock, root: i16) -> Ui_Rect {
+	if dock.maximized[root] && dock.space_rect.w > 0 && dock.space_rect.h > 0 do return dock.space_rect
+	return dock.root_rect[root]
 }
 
 // Floating window resize strips (right, bottom, corner), declared last so
@@ -624,9 +675,10 @@ ui_dock_clamp_float :: proc "contextless" (dock: ^Ui_Dock, root: i16) {
 
 	if space.w <= 0 || space.h <= 0 do return
 
-	KEEP :: 60
-	rect.x = clamp(rect.x, space.x - rect.w + KEEP, max(space.x + space.w - KEEP, space.x))
-	rect.y = clamp(rect.y, space.y, max(space.y + space.h - UI_DOCK_TAB_HEIGHT, space.y))
+	rect.w = min(rect.w, space.w)
+	rect.h = min(rect.h, space.h)
+	rect.x = clamp(rect.x, space.x, space.x + space.w - rect.w)
+	rect.y = clamp(rect.y, space.y, space.y + space.h - rect.h)
 }
 
 // Drop targets of the leaf under the cursor (outside the dragged window):
@@ -990,6 +1042,7 @@ ui_dock_undock :: proc "contextless" (dock: ^Ui_Dock, window: i16, rect: Ui_Rect
 
 	ui_dock_remove_window(dock, window)
 	dock.root_node[root] = node
+	dock.maximized[root] = false
 	dock.root_rect[root] = rect
 	ui_dock_attach(dock, window, node)
 	dock.focus_node = node
@@ -1097,7 +1150,7 @@ ui_dock_leaf_at :: proc "contextless" (dock: ^Ui_Dock, point: [2]f32, exclude: i
 	best: i32 = -1
 
 	for candidate in 1 ..< i16(UI_DOCK_ROOTS_MAX) {
-		if candidate == exclude || dock.root_node[candidate] == UI_DOCK_NONE || !ui_contains(dock.root_rect[candidate], point) do continue
+		if candidate == exclude || dock.root_ui[candidate] == UI_NODE_NONE || dock.root_node[candidate] == UI_DOCK_NONE || !ui_contains(ui_dock_display_rect(dock, candidate), point) do continue
 		if i32(dock.root_z[candidate]) > best do best, root = i32(dock.root_z[candidate]), candidate
 	}
 

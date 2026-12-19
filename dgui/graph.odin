@@ -97,6 +97,7 @@ Ui_Graph_Edit_Kind :: enum u8 {
 	Paste,           // Ctrl+V: `at` = graph-space point under the cursor
 	Duplicate,       // Ctrl+D
 	Toggle_Preview,  // a = node (click on its fold strip)
+	Pin_Menu,        // right-click on a pin: a = pin, `at` = graph-space click point
 }
 
 Ui_Graph_Edit :: struct {
@@ -326,7 +327,7 @@ UI_GRAPH_WIRE_PICK :: f32(6) // wire pick distance, pixels
 // another node links).
 ui_graph :: proc "contextless" (ui_context: ^Ui_Context, key: string, graph: ^Ui_Graph, view: ^Ui_Graph_View, style: ^Ui_Graph_Style,
                                 can_link: Ui_Graph_Can_Link, user: rawptr, edits: []Ui_Graph_Edit) -> (count: int) {
-	node := ui_begin_node(ui_context, {key = key, size_mode = {.Fill, .Fill}, flags = {.Clickable, .Clip_Children}, color = ui_context.theme.field})
+	node := ui_begin_node(ui_context, {key = key, size_mode = {.Fill, .Fill}, flags = {.Clickable, .Clip_Children}, color = graph_darken(ui_context.theme.field, 4)})
 
 	defer ui_end_node(ui_context)
 
@@ -481,7 +482,13 @@ graph_interact :: proc "contextless" (ui_context: ^Ui_Context, node: Ui_Node, or
 			delta := mouse - view.start
 
 			if view.mode == .Pan_Menu && abs(delta.x) <= UI_DRAG_THRESHOLD && abs(delta.y) <= UI_DRAG_THRESHOLD {
-				graph_push(edits, &count, {kind = .Add_Node_Menu, at = ui_graph_to_graph(view^, {}, view.start)})
+				at_graph := ui_graph_to_graph(view^, {}, view.start)
+				pin := graph_hit_pin(graph, style, at_graph, (style.pin_radius * zoom + UI_GRAPH_PIN_SLOP) / zoom)
+				if pin >= 0 {
+					graph_push(edits, &count, {kind = .Pin_Menu, a = u32(pin), at = at_graph})
+				} else {
+					graph_push(edits, &count, {kind = .Add_Node_Menu, at = at_graph})
+				}
 			}
 
 			view.mode = .None
@@ -713,10 +720,13 @@ graph_animate :: proc "contextless" (view: ^Ui_Graph_View, time: f64) {
 // full wires, they drop to 4 segments (fewer dropped nodes; the host sees any
 // overflow in draw_dropped).
 
-UI_GRAPH_GRID_MINOR :: f32(16)  // graph units
-UI_GRAPH_GRID_MAJOR :: f32(128)
-UI_GRAPH_GRID_MIN_PX :: f32(8)  // minor lines closer than this are skipped
-UI_GRAPH_LABEL_ZOOM :: f32(0.5) // pin labels hidden below
+UI_GRAPH_GRID_MINOR  :: f32(16)   // graph units
+UI_GRAPH_GRID_MAJOR  :: f32(128)
+UI_GRAPH_GRID_MIN_PX :: f32(8)    // minor lines closer than this are skipped
+UI_GRAPH_TITLE_ZOOM  :: f32(0.45) // node titles hidden below
+UI_GRAPH_TITLE_FADE  :: f32(0.62) // node titles fade smoothly down to TITLE_ZOOM
+UI_GRAPH_LABEL_ZOOM  :: f32(0.55) // pin labels hidden below
+UI_GRAPH_LABEL_FADE  :: f32(0.72) // pin labels fade smoothly down to LABEL_ZOOM
 
 @(private = "file")
 graph_rect :: #force_inline proc "contextless" (ui_context: ^Ui_Context, rect: Ui_Rect, color: Ui_Color, radius: f32 = 0,
@@ -730,25 +740,54 @@ graph_visible :: #force_inline proc "contextless" (lo, hi, size: [2]f32) -> bool
 	return hi.x >= 0 && hi.y >= 0 && lo.x <= size.x && lo.y <= size.y
 }
 
-// Text as custom glyph commands, cut at limit_x; returns the pen.
+// Text as custom glyph commands, cut at limit_x with "..." when truncated.
 @(private = "file")
 graph_text :: proc "contextless" (ui_context: ^Ui_Context, font: Ui_Font, text: string, x, baseline, limit_x: f32, color: Ui_Color) -> f32 {
+	if color.a == 0 || x >= limit_x do return x
+
 	atlas := ui_context.fonts
+	full_width := ui_text_width(atlas, font, text)
 	pen := x
 
+	if x + full_width <= limit_x {
+		for character in text {
+			glyph := ui_glyph_slot(character)
+			quad := atlas.quads[font][glyph]
+			if quad.x1 > quad.x0 {
+				ui_custom_push(ui_context, {rect = {pen + quad.x0, baseline + quad.y0, quad.x1 - quad.x0, quad.y1 - quad.y0}, uv = quad.uv,
+				                     color = color, texture = atlas.texture, kind = .Glyph})
+			}
+			pen += atlas.advance[font][glyph]
+		}
+		return pen
+	}
+
+	dot_glyph := ui_glyph_slot('.')
+	dot_advance := atlas.advance[font][dot_glyph]
+	dots_width := 3 * dot_advance
+	if x + dots_width > limit_x do return x
+
+	cut_x := limit_x - dots_width
 	for character in text {
 		glyph := ui_glyph_slot(character)
 		advance := atlas.advance[font][glyph]
-		if pen + advance > limit_x do break
+		if pen + advance > cut_x do break
 
 		quad := atlas.quads[font][glyph]
-
 		if quad.x1 > quad.x0 {
 			ui_custom_push(ui_context, {rect = {pen + quad.x0, baseline + quad.y0, quad.x1 - quad.x0, quad.y1 - quad.y0}, uv = quad.uv,
 			                     color = color, texture = atlas.texture, kind = .Glyph})
 		}
-
 		pen += advance
+	}
+
+	dot_quad := atlas.quads[font][dot_glyph]
+	for _ in 0 ..< 3 {
+		if dot_quad.x1 > dot_quad.x0 {
+			ui_custom_push(ui_context, {rect = {pen + dot_quad.x0, baseline + dot_quad.y0, dot_quad.x1 - dot_quad.x0, dot_quad.y1 - dot_quad.y0}, uv = dot_quad.uv,
+			                     color = color, texture = atlas.texture, kind = .Glyph})
+		}
+		pen += dot_advance
 	}
 
 	return pen
@@ -759,11 +798,15 @@ graph_grid :: proc "contextless" (ui_context: ^Ui_Context, size: [2]f32, view: U
 	pixel_step := step * view.zoom
 	if pixel_step < UI_GRAPH_GRID_MIN_PX do return
 
+	fade := clamp((pixel_step - UI_GRAPH_GRID_MIN_PX) / UI_GRAPH_GRID_MIN_PX, 0, 1)
+	line_color := graph_with_alpha(color, fade)
+	if line_color.a == 0 do return
+
 	x := (math.ceil(view.pan.x / step) * step - view.pan.x) * view.zoom
-	for ; x < size.x; x += pixel_step do graph_rect(ui_context, {math.floor(x), 0, 1, size.y}, color)
+	for ; x < size.x; x += pixel_step do graph_rect(ui_context, {math.floor(x), 0, 1, size.y}, line_color)
 
 	y := (math.ceil(view.pan.y / step) * step - view.pan.y) * view.zoom
-	for ; y < size.y; y += pixel_step do graph_rect(ui_context, {0, math.floor(y), size.x, 1}, color)
+	for ; y < size.y; y += pixel_step do graph_rect(ui_context, {0, math.floor(y), size.x, 1}, line_color)
 }
 
 @(private = "file")
@@ -772,8 +815,18 @@ graph_lighten :: #force_inline proc "contextless" (color: Ui_Color, amount: u8) 
 }
 
 @(private = "file")
+graph_darken :: #force_inline proc "contextless" (color: Ui_Color, amount: u8) -> Ui_Color {
+	return {u8(max(int(color.r) - int(amount), 0)), u8(max(int(color.g) - int(amount), 0)), u8(max(int(color.b) - int(amount), 0)), color.a}
+}
+
+@(private = "file")
+graph_with_alpha :: #force_inline proc "contextless" (color: Ui_Color, factor: f32) -> Ui_Color {
+	return {color.r, color.g, color.b, u8(clamp(f32(color.a) * factor, 0, 255))}
+}
+
+@(private = "file")
 graph_wire :: proc "contextless" (ui_context: ^Ui_Context, size, wire_start, wire_end: [2]f32, zoom: f32, exec: bool, color: Ui_Color, low_budget: bool,
-                                  selected := false, hovered := false, arrow := false) {
+                                  selected := false, hovered := false, arrow := false, attached := false, dimmed := false) {
 	tangent_length := max(50, abs(wire_end.x - wire_start.x) * 0.5 / zoom) * zoom // ui_graph_bezier's tangent, in pixels
 	lo := [2]f32{min(wire_start.x, wire_end.x - tangent_length), min(wire_start.y, wire_end.y)}
 	hi := [2]f32{max(wire_start.x + tangent_length, wire_end.x), max(wire_start.y, wire_end.y)}
@@ -781,10 +834,12 @@ graph_wire :: proc "contextless" (ui_context: ^Ui_Context, size, wire_start, wir
 
 	d := wire_end - wire_start
 	count := 4 if low_budget else ui_graph_wire_segments(math.sqrt(d.x * d.x + d.y * d.y))
-	width := max((2.5 if exec else 2) * zoom, 1.25) + (1 if selected || hovered else 0)
+	width := max((2.6 if exec else 2.1) * zoom, 1.35) + (1.25 if selected || hovered else (0.5 if attached else 0))
 
-	color := graph_lighten(color, 48) if hovered else color
-	if !selected && !hovered do color.a = u8(f32(color.a) * 0.9) // wires sit behind nodes: slightly see-through
+	color := graph_lighten(color, 52) if hovered else (graph_lighten(color, 24) if attached else color)
+	if !selected && !hovered && !attached {
+		color.a = u8(f32(color.a) * (0.55 if dimmed else 0.88))
+	}
 
 	// Bezier in pixels = the graph-space curve scaled (tangent length scales with zoom).
 	points: [UI_GRAPH_WIRE_MAX_SEGMENTS + 1][2]f32
@@ -835,8 +890,13 @@ graph_draw :: proc "contextless" (ui_context: ^Ui_Context, size, mouse: [2]f32, 
 	zoom := view.zoom
 	moving := view.moved != {}
 
-	graph_grid(ui_context, size, view, UI_GRAPH_GRID_MINOR, {255, 255, 255, 5})
-	graph_grid(ui_context, size, view, UI_GRAPH_GRID_MAJOR, {255, 255, 255, 12})
+	graph_grid(ui_context, size, view, UI_GRAPH_GRID_MINOR, {255, 255, 255, 6})
+	graph_grid(ui_context, size, view, UI_GRAPH_GRID_MAJOR, {255, 255, 255, 13})
+
+	// Subtle origin axes for spatial orientation when panning.
+	origin_screen := ui_graph_to_screen(view, {}, {0, 0})
+	if origin_screen.x >= 0 && origin_screen.x < size.x do graph_rect(ui_context, {math.floor(origin_screen.x), 0, 1, size.y}, {255, 255, 255, 20})
+	if origin_screen.y >= 0 && origin_screen.y < size.y do graph_rect(ui_context, {0, math.floor(origin_screen.y), size.x, 1}, {255, 255, 255, 20})
 
 	// Screen position of a pin, following a node being dragged.
 	pin_screen :: proc "contextless" (graph: ^Ui_Graph, style: ^Ui_Graph_Style, view: Ui_Graph_View, pin: u32, moving: bool) -> [2]f32 {
@@ -873,17 +933,21 @@ graph_draw :: proc "contextless" (ui_context: ^Ui_Context, size, mouse: [2]f32, 
 		if to < UI_GRAPH_PIN_BITS do linked[to / 64] |= 1 << (to % 64)
 	}
 
-	white := Ui_Color{196, 198, 204, 255} // exec wires / pins: soft white
+	white := Ui_Color{226, 230, 238, 255} // exec wires / pins: crisp soft white
 	free_cmds := len(ui_context.custom_cmds) - int(ui_context.custom_count)
 	low_budget := free_cmds < len(graph.link_from) * UI_GRAPH_COMMANDS_PER_LINK + len(graph.node_pos) * UI_GRAPH_COMMANDS_PER_NODE
+
+	any_node_selected := false
+	for sel in graph.selected do if sel { any_node_selected = true; break }
 
 	for from, i in graph.link_from {
 		to := graph.link_to[i]
 		exec := graph.pin_kind[from] == .Exec
 		selected := len(graph.link_selected) > 0 && graph.link_selected[i]
+		attached := any_node_selected && (graph.selected[ui_graph_pin_node(graph, from)] || graph.selected[ui_graph_pin_node(graph, to)])
 		color := theme.accent if selected else white if exec else graph.type_colors[graph.pin_type[from]]
 		graph_wire(ui_context, size, pin_screen(graph, style, view, from, moving), pin_screen(graph, style, view, to, moving), zoom, exec, color,
-		           low_budget, selected, i == hover_link, graph.arrows)
+		           low_budget, selected, i == hover_link, graph.arrows, attached, any_node_selected)
 	}
 
 	// The dragged link snaps to the pin a release would join.
@@ -897,26 +961,42 @@ graph_draw :: proc "contextless" (ui_context: ^Ui_Context, size, mouse: [2]f32, 
 		           hovered = link_target >= 0)
 	}
 
-	// Font nearest to text_size * zoom.
+	// Largest font fitting within want * 1.12 (falls back to smallest), so
+	// zooming out never snaps up to an oversized font.
 	font, font_ok := Ui_Font(0), false
 
 	if ui_context.fonts != nil && len(style.fonts) > 0 && len(style.font_sizes) == len(style.fonts) {
-		want, best := style.text_size * zoom, f32(1e9)
+		want := style.text_size * zoom
+		best_fit := f32(-1)
+		smallest_size := f32(1e9)
+		smallest_font := style.fonts[0]
 
 		for font_size, i in style.font_sizes {
-			if abs(font_size - want) < best do best, font = abs(font_size - want), style.fonts[i]
+			if font_size < smallest_size {
+				smallest_size = font_size
+				smallest_font = style.fonts[i]
+			}
+			if font_size <= want * 1.12 && font_size > best_fit {
+				best_fit = font_size
+				font = style.fonts[i]
+			}
 		}
 
+		if best_fit < 0 do font = smallest_font
 		font_ok = true
 	}
 
-	labels := font_ok && zoom >= UI_GRAPH_LABEL_ZOOM
-	metrics := ui_context.fonts.metrics[font] if font_ok else {}
-
-	radius := 5 * zoom
 	header := style.header_height * zoom
 	pin_r := max(style.pin_radius * zoom, 1.5)
 	ring := max(1.5 * zoom, 1.25) // free data pins: a ring this thick
+
+	metrics := ui_context.fonts.metrics[font] if font_ok else {}
+	// Never draw titles or pin labels that no longer fit vertically inside
+	// their header / row, and fade them smoothly as the user zooms out.
+	titles := font_ok && zoom >= UI_GRAPH_TITLE_ZOOM && metrics.line_height <= header - 1.5
+	labels := font_ok && zoom >= UI_GRAPH_LABEL_ZOOM && metrics.line_height <= style.pin_spacing * zoom
+	title_alpha := clamp((zoom - UI_GRAPH_TITLE_ZOOM) / (UI_GRAPH_TITLE_FADE - UI_GRAPH_TITLE_ZOOM), 0, 1)
+	label_alpha := clamp((zoom - UI_GRAPH_LABEL_ZOOM) / (UI_GRAPH_LABEL_FADE - UI_GRAPH_LABEL_ZOOM), 0, 1)
 
 	for position, node in graph.node_pos {
 		node_position := position + view.moved if moving && graph.selected[node] else position
@@ -924,43 +1004,63 @@ graph_draw :: proc "contextless" (ui_context: ^Ui_Context, size, mouse: [2]f32, 
 		node_size := ui_graph_node_size(graph, style, node) * zoom
 		if !graph_visible(lo - pin_r * 2, lo + node_size + pin_r * 2, size) do continue
 
-		// Soft drop shadow: three widening translucent layers, offset down.
-		for layer in 1 ..= 3 {
-			spread := f32(layer) * 2 * zoom
-			alpha := u8(48 / layer)
-			graph_rect(ui_context, {lo.x - spread, lo.y - spread + 3 * zoom, node_size.x + 2 * spread, node_size.y + 2 * spread}, {0, 0, 0, alpha}, radius + spread)
-		}
-
 		selected := graph.selected[node]
 		hovered := node == hover_node || (link_target >= 0 && ui_graph_pin_node(graph, u32(link_target)) == node)
 		faulty := ui_graph_node_error(graph, node) != ""
 
+		// Soft drop shadow (1 cheap layer when zoomed far out to avoid muddy blobs).
+		shadow_layers := 3 if zoom >= 0.5 else 1
+		for layer in 1 ..= shadow_layers {
+			spread := f32(layer) * 2.2 * zoom
+			alpha := u8(44 / layer)
+			graph_rect(ui_context, {lo.x - spread, lo.y - spread + 3 * zoom, node_size.x + 2 * spread, node_size.y + 2 * spread}, {0, 0, 0, alpha})
+		}
+
+		// Soft outer selection halo.
+		if selected {
+			glow := max(3 * zoom, 2)
+			graph_rect(ui_context, {lo.x - glow, lo.y - glow, node_size.x + 2 * glow, node_size.y + 2 * glow}, {theme.accent.r, theme.accent.g, theme.accent.b, 42})
+		}
+
 		// Selection wins over the error outline; the badge still shows the fault.
 		border := theme.popup_border
-		if hovered do border = graph_lighten(theme.popup_border, 40)
+		if hovered do border = graph_lighten(theme.popup_border, 46)
 		if faulty do border = theme.error
 		if selected do border = theme.accent
 
-		graph_rect(ui_context, {lo.x, lo.y, node_size.x, node_size.y}, theme.popup, radius, border, 2 if selected || faulty else 1)
+		body_color := graph_lighten(theme.popup, 4) if hovered && !selected else theme.popup
+		graph_rect(ui_context, {lo.x, lo.y, node_size.x, node_size.y}, body_color, 0, border, 2 if selected || faulty else 1)
 
 		header_color := graph.node_color[node] if graph.node_color[node].a > 0 else theme.header
-		graph_rect(ui_context, {lo.x + 1, lo.y + 1, node_size.x - 2, header - 1}, header_color, radius)
-		graph_rect(ui_context, {lo.x + 1, lo.y + header - 1, node_size.x - 2, 1}, {0, 0, 0, 70}) // header / body edge
+		if hovered do header_color = graph_lighten(header_color, 12)
+		header_top := graph_lighten(header_color, 14)
+		header_bot := graph_darken(header_color, 14)
+		header_h := max(header - 1, 1)
 
-		title_limit := lo.x + node_size.x - 4 * zoom
+		graph_rect(ui_context, {lo.x + 1, lo.y + 1, node_size.x - 2, header_h}, header_top, 0, header_bot, 0, .Gradient_V)
+		if zoom >= 0.5 && node_size.x > 4 {
+			graph_rect(ui_context, {lo.x + 1, lo.y + 1, node_size.x - 2, 1}, {255, 255, 255, 28}) // subtle top bevel
+		}
+		graph_rect(ui_context, {lo.x + 1, lo.y + header - 1, node_size.x - 2, 1}, {0, 0, 0, 96}) // header / body edge
+
+		title_limit := lo.x + node_size.x - 6 * zoom
 
 		if faulty {
 			badge := graph_draw_error_badge(ui_context, graph, style, view, node, node_position, theme)
-			title_limit = badge.x - 2 * zoom
+			title_limit = badge.x - 3 * zoom
 		}
 
-		if font_ok {
+		if titles {
 			baseline := lo.y + (header - metrics.line_height) * 0.5 + metrics.ascent
-			graph_text(ui_context, font, graph.node_title[node], lo.x + 7 * zoom, baseline, title_limit, theme.text_bright)
+			title_color := graph_with_alpha(theme.text_bright, title_alpha)
+			graph_text(ui_context, font, graph.node_title[node], lo.x + 8 * zoom, baseline, title_limit, title_color)
 		}
 
 		first, count := graph.node_pin_first[node], graph.node_pin_count[node]
+		node_in_count := int(graph_inputs(graph, node))
+		node_out_count := int(count) - node_in_count
 		inputs, outputs := 0, 0
+		row_h := style.pin_spacing * zoom
 
 		for k in first ..< first + count {
 			out := graph.pin_output[k]
@@ -969,40 +1069,60 @@ graph_draw :: proc "contextless" (ui_context: ^Ui_Context, size, mouse: [2]f32, 
 			if out do outputs += 1
 			else do inputs += 1
 
-			pin_center := lo + {node_size.x if out else 0, header + (f32(row) + 0.5) * style.pin_spacing * zoom}
+			pin_center := lo + {node_size.x if out else 0, header + (f32(row) + 0.5) * row_h}
 			color := white if graph.pin_kind[k] == .Exec else graph.type_colors[graph.pin_type[k]]
 
 			// While linking, the pins the link cannot join fade out.
-			if view.mode == .Link && k != view.pin && !graph_pins_compatible(graph, view.pin, k, can_link, user) do color.a = 70
+			incompatible := view.mode == .Link && k != view.pin && !graph_pins_compatible(graph, view.pin, k, can_link, user)
+			if incompatible do color.a = 64
 
 			focus := int(k) == hover_pin || int(k) == link_target
 			r := pin_r * 1.35 if focus else pin_r
 
-			if focus do graph_rect(ui_context, {pin_center.x - 2 * r, pin_center.y - 2 * r, 4 * r, 4 * r}, {color.r, color.g, color.b, 50}, 2 * r)
+			// Subtle row tint on hovered / target pin for comfortable targeting.
+			if focus {
+				half_w := node_size.x * 0.5
+				row_x := (lo.x + half_w) if out else (lo.x + 1)
+				graph_rect(ui_context, {row_x, pin_center.y - row_h * 0.45, half_w - 1, row_h * 0.9}, {color.r, color.g, color.b, 24})
+				graph_rect(ui_context, {pin_center.x - 2 * r, pin_center.y - 2 * r, 4 * r, 4 * r}, {color.r, color.g, color.b, 56}, 2 * r)
+			}
+
+			is_linked := k >= UI_GRAPH_PIN_BITS || linked[k / 64] & (1 << (k % 64)) != 0 || (view.mode == .Link && k == view.pin)
+			pin_outline := max(1.25 * zoom, 1)
 
 			if graph.pin_kind[k] == .Exec {
-				graph_rect(ui_context, {pin_center.x - r, pin_center.y - r, 2 * r, 2 * r}, color, shape = .Triangle_Right)
+				exec_color := color
+				if !is_linked && !focus && !incompatible do exec_color.a = 185
+				graph_rect(ui_context, {pin_center.x - r, pin_center.y - r, 2 * r, 2 * r}, exec_color, shape = .Triangle_Right)
 			} else {
+				// Dark backing ring keeps colored pins crisp over the node border and wires.
+				outer := r + pin_outline
+				graph_rect(ui_context, {pin_center.x - outer, pin_center.y - outer, 2 * outer, 2 * outer}, {12, 13, 16, 200}, outer)
 				// Linked pins are filled, free ones a ring (Unreal / Blender).
-				is_linked := k >= UI_GRAPH_PIN_BITS || linked[k / 64] & (1 << (k % 64)) != 0 || (view.mode == .Link && k == view.pin)
 				graph_rect(ui_context, {pin_center.x - r, pin_center.y - r, 2 * r, 2 * r}, color, r)
 
 				if !is_linked && r > ring + 0.5 {
 					inner := r - ring
-					graph_rect(ui_context, {pin_center.x - inner, pin_center.y - inner, 2 * inner, 2 * inner}, theme.popup, inner)
+					graph_rect(ui_context, {pin_center.x - inner, pin_center.y - inner, 2 * inner, 2 * inner}, body_color, inner)
 				}
 			}
 
 			if labels && len(graph.pin_label[k]) > 0 {
 				baseline := pin_center.y - metrics.line_height * 0.5 + metrics.ascent
-				gap := pin_r + 4 * zoom
-				label_color := theme.text_bright if focus else theme.text
+				gap := pin_r + 5 * zoom
+				base_label_color := theme.text_bright if focus else theme.text
+				label_color := graph_with_alpha(base_label_color, label_alpha * (0.4 if incompatible else 1.0))
+				paired := row < node_in_count && row < node_out_count
 
 				if out {
+					min_x := (lo.x + node_size.x * 0.5 + 4 * zoom) if paired else (lo.x + 6 * zoom)
+					max_x := pin_center.x - gap
 					label_width := ui_text_width(ui_context.fonts, font, graph.pin_label[k])
-					graph_text(ui_context, font, graph.pin_label[k], pin_center.x - gap - label_width, baseline, pin_center.x, label_color)
+					start_x := max(max_x - label_width, min_x)
+					graph_text(ui_context, font, graph.pin_label[k], start_x, baseline, max_x, label_color)
 				} else {
-					graph_text(ui_context, font, graph.pin_label[k], pin_center.x + gap, baseline, lo.x + node_size.x, label_color)
+					max_x := (lo.x + node_size.x * 0.5 - 4 * zoom) if paired else (lo.x + node_size.x - 6 * zoom)
+					graph_text(ui_context, font, graph.pin_label[k], pin_center.x + gap, baseline, max_x, label_color)
 				}
 			}
 		}
@@ -1072,11 +1192,11 @@ graph_draw_preview :: proc "contextless" (ui_context: ^Ui_Context, preview: Ui_G
 	switch preview.kind {
 	case .None, .Folded:
 	case .Color:
-		graph_rect(ui_context, area, {preview.color.r, preview.color.g, preview.color.b, 255}, 3 * zoom, {0, 0, 0, 120}, 1)
+		graph_rect(ui_context, area, {preview.color.r, preview.color.g, preview.color.b, 255}, 0, {0, 0, 0, 120}, 1)
 	case .Image:
 		side := min(area.w, area.h)
 		square := Ui_Rect{area.x + (area.w - side) * 0.5, area.y, side, side}
-		graph_rect(ui_context, area, {0, 0, 0, 90}, 3 * zoom)
+		graph_rect(ui_context, area, {0, 0, 0, 90})
 
 		if preview.texture != UI_TEXTURE_NONE {
 			ui_custom_push(ui_context, {rect = square, uv = {0, 0, 65535, 65535}, color = {255, 255, 255, 255}, texture = preview.texture, kind = .Image})
