@@ -614,12 +614,12 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 			if floating && dock.maximize_icon != 0 {
 				full := dock.maximized[root]
 				if ui_button(ui_context, "dock_maximize", "", icon = dock.restore_icon if full else dock.maximize_icon,
-				             tooltip = "Restore" if full else "Maximize") {
+				             tooltip = "Restore" if full else "Maximize", flat = true) {
 					dock.maximized[root] = !full
 					ui_dock_raise(dock, root)
 				}
 			}
-			if ui_button(ui_context, "dock_close", "", icon = dock.close_icon, tooltip = "Close active panel") do dock.close_window = active
+			if ui_button(ui_context, "dock_close", "", icon = dock.close_icon, tooltip = "Close active panel", flat = true) do dock.close_window = active
 		}
 		ui_end_node(ui_context) // bar
 
