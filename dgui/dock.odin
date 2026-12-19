@@ -301,7 +301,7 @@ ui_dock_space :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_Dock) ->
 		window := ui_begin_node(ui_context, {
 			key = "dock_window", key_index = u64(root), flags = {.Window, .Clip_Children}, z = dock.root_z[root],
 			offset = {rect.x, rect.y}, size_mode = {.Fixed, .Fixed}, size = {rect.w, rect.h},
-			axis = .Vertical, padding = 1, color = theme.panel, border_color = theme.popup_border, border_width = 1,
+			axis = .Vertical, padding = 1, color = theme.panel, border_color = theme.popup_border, border_width = 1, radius = theme.radius + 1,
 		})
 		dock.root_ui[root] = window
 		ui_dock_declare_node(ui_context, dock, dock.root_node[root], root, 1)
@@ -527,18 +527,20 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 		ui_dock_declare_node(ui_context, dock, dock.node_child[node][0], root, ratio)
 
 		horizontal := axis == .Horizontal
+		// A gutter between panels (the window background shows through), lit
+		// in the accent color while hovered or dragged.
 		splitter := ui_leaf(ui_context, {key = "dock_splitter", flags = {.Clickable, .Hit_Expand},
-		                    size_mode = {.Fixed, .Fill} if horizontal else {.Fill, .Fixed}, size = {1, 1}})
+							size_mode = {.Fixed, .Fill} if horizontal else {.Fill, .Fixed}, size = {UI_DOCK_GUTTER, UI_DOCK_GUTTER}, radius = UI_DOCK_GUTTER * 0.5})
 
 		interaction := ui_interaction(ui_context, splitter)
-		ui_context.color[splitter] = theme.accent if .Held in interaction || .Hovered in interaction else theme.separator
+		ui_context.color[splitter] = theme.accent if .Held in interaction || .Hovered in interaction else {}
 
 		if .Hovered in interaction || .Held in interaction do ui_set_cursor(ui_context, .Resize_H if horizontal else .Resize_V)
 
 		if .Held in interaction {
 			drag_delta := ui_drag_delta(ui_context, splitter)
 			rect := ui_prev_rect(ui_context, box)
-			extent := (rect.w if horizontal else rect.h) - 1
+			extent := (rect.w if horizontal else rect.h) - UI_DOCK_GUTTER
 			delta  := drag_delta.x if horizontal else drag_delta.y
 
 			if extent > 0 && delta != 0 {
@@ -556,7 +558,7 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 
 		floating := root > 0
 		bar := ui_begin_node(ui_context, {key = "dock_bar", axis = .Horizontal, size_mode = {.Fill, .Fixed}, size = {0, UI_DOCK_TAB_HEIGHT},
-		                           color = theme.tab_bar, flags = {.Clickable} if floating else {}})
+								   color = theme.tab_bar, radius = theme.radius, flags = {.Clickable} if floating else {}})
 		dock.node_bar_rect[node] = ui_prev_rect(ui_context, bar)
 
 		if floating && !dock.maximized[root] && .Pressed in ui_interaction(ui_context, bar) do dock.press_root = root
@@ -621,7 +623,8 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 		}
 		ui_end_node(ui_context) // bar
 
-		content := ui_leaf(ui_context, {key = "dock_content", axis = .Vertical, size_mode = {.Fill, .Fill}, color = theme.panel, flags = {.Clip_Children}})
+		content := ui_leaf(ui_context, {key = "dock_content", axis = .Vertical, size_mode = {.Fill, .Fill}, color = theme.panel, radius = theme.radius,
+										flags = {.Clip_Children}})
 		if active != UI_DOCK_NONE do dock.window_content[active] = content
 
 		ui_end_node(ui_context) // leaf
@@ -1005,7 +1008,13 @@ ui_dock_raise :: proc "contextless" (dock: ^Ui_Dock, root: i16) {
 }
 
 // Default rect for a newly opened floating tool window: centered in the dock
-// space, with a small cascade offset per open floating window.
+// space, cascaded by one title bar plus a margin per open floating window so
+// every title and close button stays visible.
+UI_DOCK_FLOAT_CASCADE :: 36
+
+// Space between docked panels (and the splitter's grab width).
+UI_DOCK_GUTTER :: 4
+
 @(private = "file")
 ui_dock_float_rect :: proc "contextless" (dock: ^Ui_Dock) -> Ui_Rect {
 	space := dock.space_rect
@@ -1018,7 +1027,7 @@ ui_dock_float_rect :: proc "contextless" (dock: ^Ui_Dock) -> Ui_Rect {
 	floating_count := 0
 	for i in 1 ..< UI_DOCK_ROOTS_MAX do if dock.root_node[i] != UI_DOCK_NONE do floating_count += 1
 
-	cascade := f32((floating_count % 6) * 24)
+	cascade := f32((floating_count % 6) * UI_DOCK_FLOAT_CASCADE)
 	x := space.x + (space.w - width) * 0.5 + cascade
 	y := space.y + (space.h - height) * 0.5 + cascade
 

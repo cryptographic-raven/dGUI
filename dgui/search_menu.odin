@@ -73,7 +73,7 @@ ui_search_menu_begin :: proc "contextless" (ui_context: ^Ui_Context, menu: ^Ui_S
 
 	menu.node = ui_begin_node(ui_context, {key = key, flags = {.Window, .Clickable}, z = UI_Z_MAX, offset = menu_position, axis = .Vertical,
 	                             size_mode = {.Fixed, .Fixed}, size = size, padding = 8, spacing = 6,
-	                             color = theme.popup, border_color = theme.popup_border, border_width = 1, radius = 3})
+	                             color = theme.popup, border_color = theme.popup_border, border_width = 1, radius = ui_context.theme.radius + 1})
 	ui_label(ui_context, title)
 
 	end, _ := ui_edit_field(ui_context, "search_menu_filter", menu.filter[:], &menu.filter_len, start = menu.start, hint = hint)

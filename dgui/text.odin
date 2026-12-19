@@ -23,7 +23,10 @@ import stbtt "vendor:stb/truetype"
 Ui_Font :: distinct u8
 
 UI_FONT_MAX       :: 8
-UI_GLYPH_COUNT    :: 191 // 32..126 then 160..255
+UI_GLYPH_COUNT    :: 191 + len(UI_GLYPH_PUNCTUATION) // 32..126, 160..255, then typographic punctuation
+// En dash, em dash, bullet and ellipsis: Latin-1 lacks them, and clean UI text
+// (truncation, separators, ranges) needs them.
+UI_GLYPH_PUNCTUATION := [4]rune{0x2013, 0x2014, 0x2022, 0x2026}
 UI_GLYPH_FALLBACK :: '?'
 
 // Glyph quad relative to the pen position on the baseline (pixels), and its
@@ -87,6 +90,10 @@ ui_glyph_slot :: #force_inline proc "contextless" (codepoint: rune) -> int {
 	switch codepoint {
 	case 32 ..= 126:  return int(codepoint) - 32
 	case 160 ..= 255: return int(codepoint) - 160 + 95
+	case 0x2013:      return 191
+	case 0x2014:      return 192
+	case 0x2022:      return 193
+	case 0x2026:      return 194
 	}
 
 	return int(UI_GLYPH_FALLBACK) - 32
@@ -117,10 +124,11 @@ ui_font_atlas_build :: proc(atlas: ^Ui_Font_Atlas, pixels: []u8, width, height: 
 		info: stbtt.fontinfo
 		if len(desc.ttf) == 0 || !stbtt.InitFont(&info, raw_data(desc.ttf), stbtt.GetFontOffsetForIndex(raw_data(desc.ttf), 0)) do return false
 
-		ranges := [2]stbtt.pack_range{
+		ranges := [3]stbtt.pack_range{
 			// Negative size = em size (STBTT_POINT_SIZE convention).
 			{font_size = -desc.size, first_unicode_codepoint_in_range = 32,  num_chars = 95, chardata_for_range = &chars[0]},
 			{font_size = -desc.size, first_unicode_codepoint_in_range = 160, num_chars = 96, chardata_for_range = &chars[95]},
+			{font_size = -desc.size, array_of_unicode_codepoints = raw_data(UI_GLYPH_PUNCTUATION[:]), num_chars = len(UI_GLYPH_PUNCTUATION), chardata_for_range = &chars[191]},
 		}
 
 		if !stbtt.PackFontRanges(&pack_context, raw_data(desc.ttf), 0, &ranges[0], len(ranges)) do return false

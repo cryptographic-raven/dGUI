@@ -48,6 +48,9 @@ Ui_Theme :: struct {
 	backdrop:       Ui_Color, // dims what is behind a modal dialog (translucent)
 	axis:           [4]Ui_Color, // X / R, Y / G, Z / B, W / A tags
 	error:          Ui_Color,    // error badges and outlines (graph nodes)
+	shadow:         Ui_Color,    // drop shadow under popups, windows and tooltips (alpha 0 = none)
+	shadow_blur:    f32,         // shadow softness in pixels, spread on every side
+	shadow_offset:  f32,         // shadow drop below the surface in pixels
 	// Host icons replacing the drawn triangles (0 = keep the triangles).
 	icon_chevron_right: Ui_Icon,
 	icon_chevron_down:  Ui_Icon,
@@ -56,23 +59,25 @@ Ui_Theme :: struct {
 	icon_error:         Ui_Icon, // graph node error badge (0 = a plain dot)
 }
 
-// Flat dark theme (the editor overrides it with its own palette).
+// Neutral dark theme with layered grays, rounded corners and soft shadows
+// under floating surfaces (the editor overrides it with its own palette).
 UI_THEME_DEFAULT :: Ui_Theme{
-	font = 0, font_bold = 0, row_height = 22, radius = 2, label_width = 92, indent = 14,
-	text = {206, 206, 212, 255}, text_dim = {128, 128, 138, 255}, text_bright = {240, 240, 244, 255},
-	field = {17, 17, 19, 255}, field_hover = {22, 22, 25, 255}, field_active = {12, 12, 14, 255},
-	button = {40, 40, 45, 255}, button_hover = {52, 52, 59, 255}, button_active = {22, 22, 25, 255},
-	accent = {48, 118, 220, 255}, accent_hover = {66, 136, 236, 255},
-	selection = {36, 70, 122, 255}, hover = {40, 40, 46, 255},
-	header = {31, 31, 35, 255}, header_hover = {37, 37, 42, 255},
-	separator = {10, 10, 12, 255},
-	popup = {30, 30, 34, 255}, popup_border = {52, 52, 58, 255},
-	panel = {25, 25, 28, 255}, tab_bar = {19, 19, 22, 255},
-	text_selection = {48, 118, 220, 110},
+	font = 0, font_bold = 0, row_height = 22, radius = 4, label_width = 92, indent = 14,
+	text = {192, 192, 192, 255}, text_dim = {128, 128, 128, 255}, text_bright = {255, 255, 255, 255},
+	field = {15, 15, 15, 255}, field_hover = {20, 20, 20, 255}, field_active = {10, 10, 10, 255},
+	button = {56, 56, 56, 255}, button_hover = {80, 80, 80, 255}, button_active = {38, 38, 38, 255},
+	accent = {0, 112, 224, 255}, accent_hover = {14, 134, 255, 255},
+	selection = {18, 84, 150, 255}, hover = {52, 52, 52, 255},
+	header = {47, 47, 47, 255}, header_hover = {56, 56, 56, 255},
+	separator = {15, 15, 15, 255},
+	popup = {38, 38, 38, 255}, popup_border = {62, 62, 62, 255},
+	panel = {36, 36, 36, 255}, tab_bar = {21, 21, 21, 255},
+	text_selection = {0, 112, 224, 110},
 	row_stripe = {0, 0, 0, 64},
 	backdrop = {0, 0, 0, 150},
 	axis = {{196, 72, 64, 255}, {104, 170, 60, 255}, {66, 120, 214, 255}, {150, 150, 160, 255}},
-	error = {230, 100, 92, 255},
+	error = {232, 72, 72, 255},
+	shadow = {0, 0, 0, 150}, shadow_blur = 12, shadow_offset = 4,
 }
 
 // =============================================================================
@@ -108,8 +113,89 @@ ui_label :: proc "contextless" (ui_context: ^Ui_Context, text: string, dim := fa
 	                     font = theme.font, text_color = theme.text_dim if dim else theme.text, icon = icon, icon_color = icon_color})
 }
 
+// Paragraph broken into lines at spaces so it fits the parent's width
+// (measured on the previous frame: the first frame shows one line). A word
+// wider than the whole width keeps its own line and is clipped. `align`
+// .Center suits empty states and dialogs.
+ui_label_wrapped :: proc "contextless" (ui_context: ^Ui_Context, key: string, text: string, key_index: u64 = 0, dim := false,
+										align := Ui_Align.Start, font: Ui_Font = 0, color: Ui_Color = {}) -> Ui_Node {
+	theme := &ui_context.theme
+	text_font := font if font != 0 else theme.font
+	text_color := color if color.a > 0 else (theme.text_dim if dim else theme.text)
+	line_height := theme.row_height - 4
+
+	node := ui_begin_node(ui_context, {key = key, key_index = key_index, axis = .Vertical, size_mode = {.Fill, .Fit}, padding = 2})
+	defer ui_end_node(ui_context)
+
+	width := ui_prev_rect(ui_context, node).w - 4
+	if width <= 0 || ui_context.fonts == nil {
+		ui_leaf(ui_context, {size_mode = {.Fill, .Fixed}, size = {0, line_height}, text = text, font = text_font, text_color = text_color, text_align = align})
+		return node
+	}
+
+	line_start := 0
+	line_end := 0 // end of the last word that fits on the current line
+
+	for line_start < len(text) {
+		next_space := line_end
+		for next_space < len(text) && text[next_space] == ' ' do next_space += 1
+		for next_space < len(text) && text[next_space] != ' ' do next_space += 1
+
+		fits := ui_text_width(ui_context.fonts, text_font, text[line_start:next_space]) <= width
+		if fits && next_space < len(text) {
+			line_end = next_space
+			continue
+		}
+
+		if fits || line_end == line_start do line_end = next_space
+		ui_leaf(ui_context, {size_mode = {.Fill, .Fixed}, size = {0, line_height}, text = text[line_start:line_end], font = text_font,
+							 text_color = text_color, text_align = align})
+
+		line_start = line_end
+		for line_start < len(text) && text[line_start] == ' ' do line_start += 1
+		line_end = line_start
+	}
+
+	return node
+}
+
+// Placeholder filling a panel that has nothing to show: a large dim icon,
+// a title and a wrapped hint, centered both ways. Declare any action
+// buttons right after it returns, inside the returned column (call
+// ui_end_node when done).
+ui_empty_state_begin :: proc "contextless" (ui_context: ^Ui_Context, key: string, icon: Ui_Icon, title: string, message: string) -> Ui_Node {
+	theme := &ui_context.theme
+
+	ui_begin_node(ui_context, {axis = .Vertical, size_mode = {.Fill, .Fill}})
+	ui_spacer(ui_context)
+	column := ui_begin_node(ui_context, {axis = .Vertical, size_mode = {.Fill, .Fit}, padding = 24, spacing = 6})
+
+	if icon != 0 do ui_leaf(ui_context, {flags = {.Icon_Large}, size_mode = {.Fill, .Fixed}, size = {0, 32}, icon = icon,
+										 icon_color = theme.text_dim, text_align = .Center})
+	ui_leaf(ui_context, {size_mode = {.Fill, .Fixed}, size = {0, theme.row_height}, text = title, font = theme.font_bold,
+						 text_color = theme.text, text_align = .Center})
+	if len(message) > 0 do ui_label_wrapped(ui_context, key, message, dim = true, align = .Center)
+
+	return column
+}
+
+// Closes ui_empty_state_begin (the centered column and its filler).
+ui_empty_state_end :: proc "contextless" (ui_context: ^Ui_Context) {
+	ui_end_node(ui_context)
+	ui_spacer(ui_context)
+	ui_end_node(ui_context)
+}
+
 ui_separator :: proc "contextless" (ui_context: ^Ui_Context) {
 	ui_leaf(ui_context, {size_mode = {.Fill, .Fixed}, size = {0, 1}, color = ui_context.theme.separator})
+}
+
+// Group divider inside a menu or popup: a 1 px line in the popup border
+// color with 4 px of air above and below, inset from the menu edges.
+ui_menu_separator :: proc "contextless" (ui_context: ^Ui_Context) {
+	ui_begin_node(ui_context, {size_mode = {.Fill, .Fixed}, size = {0, 9}, padding = 4})
+	ui_leaf(ui_context, {size_mode = {.Fill, .Fill}, color = ui_context.theme.popup_border})
+	ui_end_node(ui_context)
 }
 
 // Fixed or flexible empty space.
@@ -129,9 +215,10 @@ ui_state_color :: #force_inline proc "contextless" (interaction: Ui_Interaction,
 
 // `width` 0 = fit the text; `fill` shares the parent's free width with the
 // other filling siblings (a row of equal buttons). An icon with no text makes
-// a square button: give it a `tooltip` (shown after a hover delay).
+// a square button: give it a `tooltip` (shown after a hover delay). `flat`
+// buttons have no background until hovered (menu bars, status bars).
 ui_button :: proc "contextless" (ui_context: ^Ui_Context, key: string, text: string, width: f32 = 0, key_index: u64 = 0, accent := false,
-                                 icon: Ui_Icon = 0, fill := false, tooltip := "") -> bool {
+								 icon: Ui_Icon = 0, fill := false, tooltip := "", flat := false) -> bool {
 	theme := &ui_context.theme
 	square := len(text) == 0 && icon != 0
 	node_width := theme.row_height if square else width
@@ -142,8 +229,9 @@ ui_button :: proc "contextless" (ui_context: ^Ui_Context, key: string, text: str
 		text_color = theme.text_bright if accent else theme.text, icon = icon,
 	})
 	interaction := ui_interaction(ui_context, node)
-	ui_context.color[node] = ui_state_color(interaction, theme.accent if accent else theme.button, theme.accent_hover if accent else theme.button_hover,
-	                              theme.selection if accent else theme.button_active)
+	idle := theme.accent if accent else (Ui_Color{} if flat else theme.button)
+	ui_context.color[node] = ui_state_color(interaction, idle, theme.accent_hover if accent else theme.button_hover,
+								  theme.selection if accent else theme.button_active)
 
 	ui_tooltip(ui_context, node, tooltip)
 
@@ -162,7 +250,7 @@ ui_menu_item :: proc "contextless" (ui_context: ^Ui_Context, key: string, text: 
 	if len(shortcut) == 0 {
 		node = ui_leaf(ui_context, {
 			key = key, key_index = key_index, flags = {.Clickable, .Ellipsis},
-			size_mode = {.Fill, .Fixed}, size = {0, theme.row_height}, padding = 8,
+			size_mode = {.Fill, .Fixed}, size = {0, theme.row_height}, padding = 8, radius = theme.radius,
 			text = text, font = theme.font, text_color = text_color, icon = icon, icon_color = icon_color,
 		})
 	} else {
@@ -171,7 +259,7 @@ ui_menu_item :: proc "contextless" (ui_context: ^Ui_Context, key: string, text: 
 		// leaves carry the 8 px horizontal inset themselves.
 		node = ui_begin_node(ui_context, {
 			key = key, key_index = key_index, flags = {.Clickable}, axis = .Horizontal,
-			size_mode = {.Fill, .Fixed}, size = {0, theme.row_height},
+			size_mode = {.Fill, .Fixed}, size = {0, theme.row_height}, radius = theme.radius,
 		})
 			ui_leaf(ui_context, {flags = {.Ellipsis}, size_mode = {.Fill, .Fill}, padding = 8, text = text, font = theme.font, text_color = text_color,
 			                     icon = icon, icon_color = icon_color})
@@ -630,11 +718,23 @@ ui_text_field_node :: proc "contextless" (ui_context: ^Ui_Context, key: string, 
 // Numeric fields
 // =============================================================================
 
+// Plain number text: no leading "+" (strconv always writes a sign) and no
+// "-0.00" when a tiny negative value rounds to zero at this precision.
 @(private)
 ui_format_float :: proc "contextless" (buffer: []u8, value: f32, decimals: int) -> string {
 	context = runtime.default_context()
 
-	return strconv.write_float(buffer, f64(value), 'f', decimals, 32)
+	text := strconv.write_float(buffer, f64(value), 'f', decimals, 32)
+	if len(text) == 0 || (text[0] != '+' && text[0] != '-') do return text
+
+	digits := text[1:]
+	if text[0] == '+' do return digits
+
+	for character in digits {
+		if character != '0' && character != '.' do return text
+	}
+
+	return digits
 }
 
 @(private)
