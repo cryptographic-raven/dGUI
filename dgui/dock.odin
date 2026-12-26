@@ -527,13 +527,13 @@ ui_dock_declare_node :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 		ui_dock_declare_node(ui_context, dock, dock.node_child[node][0], root, ratio)
 
 		horizontal := axis == .Horizontal
-		// A gutter between panels in the tab bar color, a shade lighter while
-		// hovered or dragged (the accent stays for selection).
+		// A gutter between panels in the frame color, snapping to splitter_hover
+		// while hovered or dragged for tactile resizing feedback.
 		splitter := ui_leaf(ui_context, {key = "dock_splitter", flags = {.Clickable, .Hit_Expand},
 							size_mode = {.Fixed, .Fill} if horizontal else {.Fill, .Fixed}, size = {UI_DOCK_GUTTER, UI_DOCK_GUTTER}})
 
 		interaction := ui_interaction(ui_context, splitter)
-		ui_context.color[splitter] = theme.button_hover if .Held in interaction || .Hovered in interaction else theme.tab_bar
+		ui_context.color[splitter] = theme.splitter_hover if .Held in interaction || .Hovered in interaction else theme.tab_bar
 
 		if .Hovered in interaction || .Held in interaction do ui_set_cursor(ui_context, .Resize_H if horizontal else .Resize_V)
 
@@ -763,7 +763,7 @@ ui_dock_drop_targets :: proc "contextless" (ui_context: ^Ui_Context, dock: ^Ui_D
 		case .Bottom: inset.y += (S - 12) / 2; inset.w = (S - 12) / 2
 		}
 
-		glyph := theme.text_bright if hot else theme.accent
+		glyph := theme.accent_text if hot else theme.accent
 		glyph.a = 200
 		ui_leaf(ui_context, {flags = {.Floating}, offset = {square.x - S / 2 - screen.x + inset.x, square.y - S / 2 - screen.y + inset.y}, size_mode = {.Fixed, .Fixed},
 		              size = {inset.z, inset.w}, color = glyph})

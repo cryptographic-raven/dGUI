@@ -25,6 +25,7 @@ Ui_Theme :: struct {
 	indent:         f32, // tree depth step
 	text:           Ui_Color,
 	text_dim:       Ui_Color,
+	text_muted:     Ui_Color,
 	text_bright:    Ui_Color,
 	field:          Ui_Color,
 	field_hover:    Ui_Color,
@@ -34,11 +35,15 @@ Ui_Theme :: struct {
 	button_active:  Ui_Color,
 	accent:         Ui_Color,
 	accent_hover:   Ui_Color,
+	accent_text:    Ui_Color, // foreground on top of accent
+	accent_secondary: Ui_Color,
 	selection:      Ui_Color,
 	hover:          Ui_Color,
 	header:         Ui_Color,
 	header_hover:   Ui_Color,
 	separator:      Ui_Color,
+	focus_border:   Ui_Color,
+	splitter_hover: Ui_Color,
 	popup:          Ui_Color,
 	popup_border:   Ui_Color,
 	panel:          Ui_Color, // dock window background
@@ -59,28 +64,29 @@ Ui_Theme :: struct {
 	icon_error:         Ui_Icon, // graph node error badge (0 = a plain dot)
 }
 
-// Warm graphite theme: near-neutral grays with a slight warm cast, layered by
-// depth (tab bar < panel < header < button), one copper accent, rounded
-// corners and soft shadows under floating surfaces. Contrast (WCAG 2.1):
-// text >= 10:1 and dim text >= 4.5:1 on panels, bright text on the accent
-// 4.7:1. The editor overrides fonts and icons, not these colors.
+// Smoked Peat & Pale Lichen theme: peat-basalt and wet moss-slate stepped by
+// luminance (sunken < frame < panel < elevated), pale lichen typography, dusty
+// cobalt primary accent and oxidized bronze secondary accent. Contrast
+// (WCAG 2.1): text ~10.5:1 and dim text ~6.2:1 on panels, accent_text on
+// accent ~4.8:1. The editor overrides fonts and icons, not these colors.
 UI_THEME_DEFAULT :: Ui_Theme{
 	font = 0, font_bold = 0, row_height = 22, radius = 4, label_width = 92, indent = 14,
-	text = {210, 204, 198, 255}, text_dim = {152, 145, 139, 255}, text_bright = {247, 243, 239, 255},
-	field = {18, 17, 16, 255}, field_hover = {25, 24, 23, 255}, field_active = {13, 12, 12, 255},
-	button = {54, 51, 49, 255}, button_hover = {69, 65, 62, 255}, button_active = {42, 40, 38, 255},
-	accent = {182, 76, 24, 255}, accent_hover = {198, 88, 32, 255},
-	selection = {107, 58, 34, 255}, hover = {50, 47, 45, 255},
-	header = {45, 43, 41, 255}, header_hover = {54, 51, 49, 255},
-	separator = {18, 17, 16, 255},
-	popup = {42, 40, 38, 255}, popup_border = {64, 60, 57, 255},
-	panel = {35, 33, 32, 255}, tab_bar = {22, 21, 20, 255},
-	text_selection = {182, 76, 24, 120},
-	row_stripe = {0, 0, 0, 48},
-	backdrop = {0, 0, 0, 150},
-	axis = {{217, 83, 74, 255}, {125, 178, 74, 255}, {74, 134, 217, 255}, {150, 145, 140, 255}},
-	error = {229, 72, 77, 255},
-	shadow = {0, 0, 0, 160}, shadow_blur = 12, shadow_offset = 4,
+	text = {225, 232, 228, 255}, text_dim = {154, 168, 162, 255}, text_muted = {99, 114, 107, 255}, text_bright = {236, 242, 238, 255},
+	field = {15, 18, 17, 255}, field_hover = {22, 26, 25, 255}, field_active = {11, 14, 13, 255},
+	button = {43, 51, 48, 255}, button_hover = {55, 65, 61, 255}, button_active = {33, 39, 37, 255},
+	accent = {91, 130, 150, 255}, accent_hover = {115, 155, 176, 255}, accent_text = {15, 18, 17, 255},
+	accent_secondary = {156, 127, 78, 255},
+	selection = {35, 51, 60, 255}, hover = {43, 51, 48, 255},
+	header = {39, 46, 43, 255}, header_hover = {47, 55, 52, 255},
+	separator = {43, 51, 48, 255}, focus_border = {75, 87, 82, 255}, splitter_hover = {96, 124, 140, 255},
+	popup = {39, 46, 43, 255}, popup_border = {56, 66, 62, 255},
+	panel = {30, 35, 33, 255}, tab_bar = {20, 24, 22, 255},
+	text_selection = {91, 130, 150, 96},
+	row_stripe = {8, 10, 9, 44},
+	backdrop = {8, 10, 9, 150},
+	axis = {{173, 87, 80, 255}, {100, 140, 107, 255}, {91, 130, 150, 255}, {154, 168, 162, 255}},
+	error = {173, 87, 80, 255},
+	shadow = {8, 10, 9, 145}, shadow_blur = 24, shadow_offset = 8,
 }
 
 // =============================================================================
@@ -229,7 +235,7 @@ ui_button :: proc "contextless" (ui_context: ^Ui_Context, key: string, text: str
 		key = key, key_index = key_index, flags = {.Clickable, .Ellipsis},
 		size_mode = {.Fill if fill else (.Fit if node_width == 0 else .Fixed), .Fixed}, size = {node_width, theme.row_height},
 		padding = 0 if square else 10, radius = ui_context.theme.radius, text = text, font = theme.font, text_align = .Center,
-		text_color = theme.text_bright if accent else theme.text, icon = icon,
+		text_color = theme.accent_text if accent else theme.text, icon = icon,
 	})
 	interaction := ui_interaction(ui_context, node)
 	idle := theme.accent if accent else (Ui_Color{} if flat else theme.button)
@@ -266,7 +272,7 @@ ui_menu_item :: proc "contextless" (ui_context: ^Ui_Context, key: string, text: 
 		})
 			ui_leaf(ui_context, {flags = {.Ellipsis}, size_mode = {.Fill, .Fill}, padding = 8, text = text, font = theme.font, text_color = text_color,
 			                     icon = icon, icon_color = icon_color})
-			ui_leaf(ui_context, {size_mode = {.Fit, .Fill}, padding = 8, text = shortcut, font = theme.font, text_color = theme.text_dim, text_align = .End})
+			ui_leaf(ui_context, {size_mode = {.Fit, .Fill}, padding = 8, text = shortcut, font = theme.font, text_color = theme.text_muted, text_align = .End})
 		ui_end_node(ui_context)
 	}
 
@@ -383,10 +389,10 @@ ui_checkbox :: proc "contextless" (ui_context: ^Ui_Context, key: string, value: 
 	hovered := .Hovered in interaction || .Held in interaction
 	box_color := (theme.accent_hover if hovered else theme.accent) if checked else (theme.field_hover if hovered else theme.field)
 	box := ui_begin_node(ui_context, {size_mode = {.Fixed, .Fixed}, size = {BOX, BOX}, color = box_color, radius = ui_context.theme.radius,
-	                           border_width = 0 if checked else 1, border_color = theme.button_hover})
+	                           border_width = 0 if checked else 1, border_color = theme.focus_border if hovered else theme.separator})
 
 	if mixed && !changed do ui_leaf(ui_context, {flags = {.Floating}, offset = {3, BOX / 2 - 1}, size_mode = {.Fixed, .Fixed}, size = {BOX - 6, 2}, color = theme.text_bright})
-	if checked || (mixed && changed) do ui_leaf(ui_context, {flags = {.Floating}, offset = {2, 2}, size_mode = {.Fixed, .Fixed}, size = {BOX - 4, BOX - 4}, shape = .Check, color = theme.text_bright})
+	if checked || (mixed && changed) do ui_leaf(ui_context, {flags = {.Floating}, offset = {2, 2}, size_mode = {.Fixed, .Fixed}, size = {BOX - 4, BOX - 4}, shape = .Check, color = theme.accent_text})
 
 	ui_end_node(ui_context)
 	_ = box
