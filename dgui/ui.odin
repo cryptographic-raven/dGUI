@@ -52,6 +52,7 @@ Ui_Shape :: enum u8 {
 	Cross,
 	Segment, // line along a quad diagonal (ui_custom_segment; `flip` picks the diagonal)
 	Triangle_Up,
+	Shadow, // soft drop shadow: a rounded box inset by `border_width` (blur) pixels, `radius` its corners
 }
 
 Ui_Draw_Kind :: enum u8 {
@@ -97,11 +98,14 @@ Ui_Node_Flag :: enum u8 {
 	Default_Open,     // the Open state flag starts set (collapsing headers)
 	Window,           // detached root on the window layer at `offset` (screen pixels), stacked by `z`
 	Icon_Large,       // the node's icon is drawn at the Large size (cards, tiles)
-	Ellipsis,         // text wider than the node ends with "..."; hovering it shows the full text in a tooltip
+	Ellipsis,         // text wider than the node ends with an ellipsis; hovering it shows the full text in a tooltip
 }
 Ui_Node_Flags :: bit_set[Ui_Node_Flag; u16]
 
 UI_HIT_EXPAND :: 3
+
+// Single-glyph ellipsis ending truncated text (the font atlas packs U+2026).
+UI_ELLIPSIS :: "…"
 
 // Draw / hit order: every root has a 16-bit order key = layer << 12 | z,
 // inherited by its descendants. Roots are drawn by increasing key, nodes of
@@ -1036,6 +1040,12 @@ ui_build_draw_commands_system :: proc "contextless" (ui_context: ^Ui_Context) ->
 			}
 		}
 
+		// Floating surfaces (menus, popups, windows, toasts) cast a soft shadow
+		// so they read as layers above the docked panels.
+		if ui_context.parent[i] == UI_NODE_NONE && ui_context.flags[i] & {.Popup, .Window} != {} {
+			ui_emit_shadow(ui_context, ui_context.rect[i], ui_context.radius[i])
+		}
+
 		textured := ui_context.texture[i] != UI_TEXTURE_NONE
 		bordered := ui_context.border_width[i] > 0 && ui_context.border_color[i].a > 0
 
@@ -1070,6 +1080,19 @@ ui_build_draw_commands_system :: proc "contextless" (ui_context: ^Ui_Context) ->
 	return ui_context.draw_cmds[:ui_context.draw_count]
 }
 
+// Drop shadow under `rect`, offset down by theme.shadow_offset and spread by
+// theme.shadow_blur on every side (none when the blur or the color is zero).
+@(private = "file")
+ui_emit_shadow :: proc "contextless" (ui_context: ^Ui_Context, rect: Ui_Rect, radius: f32) {
+	theme := &ui_context.theme
+	blur := theme.shadow_blur
+	if blur <= 0 || theme.shadow.a == 0 do return
+
+	spread := Ui_Rect{rect.x - blur, rect.y - blur + theme.shadow_offset, rect.w + blur * 2, rect.h + blur * 2}
+	ui_push_draw_cmd(ui_context, Ui_Draw_Cmd{rect = spread, clip = UI_CLIP_NONE, color = theme.shadow, radius = radius,
+									  border_width = blur, kind = .Rect, shape = .Shadow})
+}
+
 // The node's custom range, moved to its rect and clipped to it.
 @(private = "file")
 ui_emit_custom :: proc "contextless" (ui_context: ^Ui_Context, node: Ui_Node) {
@@ -1098,8 +1121,9 @@ ui_emit_tooltip :: proc "contextless" (ui_context: ^Ui_Context, font: Ui_Font, t
 	viewport := ui_context.root_rect
 	box.x = max(viewport.x, min(mouse.x + 14, viewport.x + viewport.w - box.w))
 	box.y = max(viewport.y, min(mouse.y + 20, viewport.y + viewport.h - box.h))
+	ui_emit_shadow(ui_context, box, theme.radius)
 	ui_push_draw_cmd(ui_context, Ui_Draw_Cmd{rect = box, clip = UI_CLIP_NONE, color = theme.popup, border_color = theme.popup_border,
-	                                  border_width = 1, radius = 3, kind = .Rect})
+									  border_width = 1, radius = theme.radius, kind = .Rect})
 
 	baseline := f32(int(box.y + (box.h - metrics.line_height) * 0.5 + metrics.ascent + 0.5))
 	ui_emit_glyphs(ui_context, font, text, box.x + 6, baseline, theme.text, UI_CLIP_NONE, -1)
@@ -1197,7 +1221,7 @@ ui_emit_text :: proc "contextless" (ui_context: ^Ui_Context, node: Ui_Node) {
 
 	clip := ui_rect_intersect(ui_context.clip[node], rect)
 	if clip.w <= 0 || clip.h <= 0 do return // scrolled out: skip every glyph
-	// Ellipsis: text wider than the node starts at the left edge and ends with "...".
+	// Ellipsis: text wider than the node starts at the left edge and ends with an ellipsis.
 	truncated := false
 
 	if has_text && .Ellipsis in ui_context.flags[node] && width > inner.w + 0.5 {
@@ -1238,9 +1262,9 @@ ui_emit_text :: proc "contextless" (ui_context: ^Ui_Context, node: Ui_Node) {
 	advance  := &atlas.advance[font]
 
 	if truncated {
-		dots := 3 * advance[ui_glyph_slot('.')]
-		end := ui_emit_glyphs(ui_context, font, ui_node_text(ui_context, node), pen_x, baseline, color, clip, inner.x + inner.w - dots)
-		ui_emit_glyphs(ui_context, font, "...", end, baseline, color, clip, -1)
+		ellipsis_width := advance[ui_glyph_slot(0x2026)]
+		end := ui_emit_glyphs(ui_context, font, ui_node_text(ui_context, node), pen_x, baseline, color, clip, inner.x + inner.w - ellipsis_width)
+		ui_emit_glyphs(ui_context, font, UI_ELLIPSIS, end, baseline, color, clip, -1)
 		return
 	}
 
